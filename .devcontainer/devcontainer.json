@@ -1,0 +1,23 @@
+{
+  "name": "Saleor Monorepo",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "backend",
+  "workspaceFolder": "/workspace",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "settings": {},
+  "extensions": [
+    "ms-python.python",
+    "esbenp.prettier-vscode"
+  ],
+  "runServices": [
+    "db",
+    "redis",
+    "backend",
+    "dashboard",
+    "storefront"
+  ],
+  "forwardPorts": [8000, 9000, 3000],
+  "postCreateCommand": "docker --version && echo 'Docker is ready!'"
+}

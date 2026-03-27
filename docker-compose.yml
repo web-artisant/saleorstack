@@ -1,0 +1,135 @@
+version: "3.9"
+name: saleor-${ENVIRONMENT:-dev}
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-saleor}
+      POSTGRES_USER: ${POSTGRES_USER:-saleor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-saleor}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - saleor-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-saleor} -d $${POSTGRES_DB:-saleor}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - saleor-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        STATIC_URL: ${BACKEND_STATIC_URL}
+    environment:
+      DEBUG: ${BACKEND_DEBUG}
+      SECRET_KEY: ${BACKEND_SECRET_KEY}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      ALLOWED_HOSTS: ${BACKEND_ALLOWED_HOSTS}
+      PUBLIC_URL: ${BACKEND_PUBLIC_URL}
+    command:
+      [
+        "sh",
+        "-c",
+        "python manage.py migrate && uvicorn saleor.asgi:application --host=0.0.0.0 --port=8000 --workers=2 --lifespan=off --ws=none --no-server-header --no-access-log --timeout-keep-alive=35 --timeout-graceful-shutdown=30 --limit-max-requests=10000",
+      ]
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - saleor-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://backend:8000/health/', timeout=3)\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+      args:
+        API_URL: ${DASHBOARD_API_URL}
+        APP_MOUNT_URI: ${DASHBOARD_APP_MOUNT_URI}
+        STATIC_URL: ${DASHBOARD_STATIC_URL}
+        LOCALE_CODE: ${DASHBOARD_LOCALE_CODE}
+    environment:
+      API_URL: ${DASHBOARD_API_URL}
+      APP_MOUNT_URI: ${DASHBOARD_APP_MOUNT_URI}
+      STATIC_URL: ${DASHBOARD_STATIC_URL}
+      LOCALE_CODE: ${DASHBOARD_LOCALE_CODE}
+    ports:
+      - "9000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - saleor-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  storefront:
+    build:
+      context: ./storefront
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SALEOR_API_URL: ${NEXT_PUBLIC_SALEOR_API_URL}
+        NEXT_PUBLIC_STOREFRONT_URL: ${NEXT_PUBLIC_STOREFRONT_URL}
+        NEXT_PUBLIC_DEFAULT_CHANNEL: ${NEXT_PUBLIC_DEFAULT_CHANNEL}
+    environment:
+      NEXT_PUBLIC_SALEOR_API_URL: ${NEXT_PUBLIC_SALEOR_API_URL}
+      NEXT_PUBLIC_STOREFRONT_URL: ${NEXT_PUBLIC_STOREFRONT_URL}
+      NEXT_PUBLIC_DEFAULT_CHANNEL: ${NEXT_PUBLIC_DEFAULT_CHANNEL}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET}
+      SALEOR_WEBHOOK_SECRET: ${SALEOR_WEBHOOK_SECRET}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - saleor-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db_data:
+    name: saleor-${ENVIRONMENT:-dev}-db
+  redis_data:
+    name: saleor-${ENVIRONMENT:-dev}-redis
+
+networks:
+  saleor-net:
+    name: saleor-${ENVIRONMENT:-dev}-net
